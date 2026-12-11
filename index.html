@@ -116,6 +116,7 @@ header .btn{padding:7px 10px;font-size:13px}
 #cfgp .box{width:100%;max-width:420px;background:#17202b;border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:10px;max-height:92%;overflow:auto}
 #cfgp h2{margin:0;font-size:18px}#cfgp label{font-size:13px;opacity:.85}
 #cfgp input,#cfgp select{width:100%;border-radius:12px;border:1px solid var(--line);background:#0d1218;color:var(--fg);padding:11px 12px;font-size:15px}
+#cfgp details{border:1px solid var(--line);border-radius:12px;padding:8px 10px}#cfgp summary{cursor:pointer;font-size:14px}#cfgp details>*{margin-top:8px}
 #cfgp .hint{font-size:12.5px;opacity:.75;line-height:1.35}
 #cfgp .row{display:flex;gap:8px}#cfgp .row .btn{flex:1;text-align:center}
 #cfgp .ok{background:#4690ff;border-color:#4690ff}
@@ -167,6 +168,11 @@ header .btn{padding:7px 10px;font-size:13px}
   <div id="cmodelw"><label>Modelo</label><input id="cmodel" placeholder="modelo"></div>
   <div id="cbasew" style="display:none"><label>URL base</label><input id="cbase" placeholder="https://api.groq.com/openai/v1"></div>
   <div class="hint" id="chint"></div>
+  <details><summary>Proveedor de respaldo (opcional)</summary>
+   <div class="hint">Si el principal falla o se agota la cuota, Mara usa este antes de caer al cerebro básico.</div>
+   <select id="aprov"><option value="">Ninguno</option><option value="gemini">Google Gemini</option><option value="anthropic">Anthropic (Claude)</option><option value="openai">Compatible OpenAI (Groq, OpenRouter…)</option></select>
+   <input id="akey" type="password" placeholder="Clave del respaldo" autocomplete="off"><input id="amodel" placeholder="Modelo del respaldo (vacío = por defecto)"><input id="abase" placeholder="URL base (solo compatible OpenAI)">
+  </details>
   <div class="hint">Tu clave se guarda solo en este dispositivo y se envía únicamente al proveedor que elijas.</div>
   <div id="cfgmsg"></div>
   <div class="row"><button class="btn" id="ctest">Probar</button><button class="btn ok" id="csave">Guardar</button></div>
@@ -184,35 +190,36 @@ const PROV={
 };
 const cfg=()=>{try{return JSON.parse(localStorage.getItem(K)||'{}')}catch(e){return{}}};
 function vis(p){$('#ckeyw').style.display=(p==='offline'||p==='local')?'none':'block';$('#cmodelw').style.display=p==='offline'?'none':'block'}
-function fill(){const c=cfg(),p=c.provider||'gemini';vis(p);$('#cprov').value=p;$('#ckey').value=c.key||'';$('#cmodel').value=c.model||'';$('#cmodel').placeholder=PROV[p].model;$('#cbase').value=c.base||'';$('#cbase').placeholder=PROV.openai.base;$('#cbasew').style.display=p==='openai'?'block':'none';$('#chint').textContent=PROV[p].hint}
+function fill(){const c=cfg(),p=c.provider||'gemini';vis(p);const al=c.alt||{};$('#aprov').value=al.provider||'';$('#akey').value=al.key||'';$('#amodel').value=al.model||'';$('#abase').value=al.base||'';$('#cprov').value=p;$('#ckey').value=c.key||'';$('#cmodel').value=c.model||'';$('#cmodel').placeholder=PROV[p].model;$('#cbase').value=c.base||'';$('#cbase').placeholder=PROV.openai.base;$('#cbasew').style.display=p==='openai'?'block':'none';$('#chint').textContent=PROV[p].hint}
 window.openCfg=()=>{fill();$('#cfgmsg').textContent='';$('#cfgp').classList.add('on')};
-const read=()=>({provider:$('#cprov').value,key:$('#ckey').value.trim(),model:$('#cmodel').value.trim(),base:$('#cbase').value.trim()});
+const read=()=>({provider:$('#cprov').value,key:$('#ckey').value.trim(),model:$('#cmodel').value.trim(),base:$('#cbase').value.trim(),alt:$('#aprov').value?{provider:$('#aprov').value,key:$('#akey').value.trim(),model:$('#amodel').value.trim(),base:$('#abase').value.trim()}:null});
 let _eng=null,_engP=null;
 async function localEngine(model){
  if(_eng)return _eng;
  if(!_engP)_engP=(async()=>{const wl=await import('https://esm.run/@mlc-ai/web-llm');return await wl.CreateMLCEngine(model,{initProgressCallback:p=>{const t=$('#toast');if(t){t.textContent='Cargando IA local… '+Math.round((p.progress||0)*100)+'%';t.classList.add('on')}const m=$('#cfgmsg');if(m&&$('#cfgp').classList.contains('on'))m.textContent=String(p.text||'').slice(0,90)}})})();
  try{_eng=await _engP}catch(e){_engP=null;throw e}
  const t=$('#toast');if(t)t.classList.remove('on');return _eng}
-async function llm(input,opts,c){
+async function callP(input,opts,c){
  c=c||cfg();
  const prov=c.provider||'gemini',model=c.model||PROV[prov].model;
  if(prov==='offline')return{text:typeof input==='string'?'':brain(input)};
  if(prov!=='local'&&!c.key){if(!window._cs){window._cs=1;openCfg()}throw{code:'none',message:'Falta la clave de IA (botón ⚙️)'}}
  const msgs=typeof input==='string'?[{role:'user',content:input}]:input;
- if(prov==='local'){if(!navigator.gpu)throw{code:'api',message:'este navegador no tiene WebGPU'};const eng=await localEngine(model);const cut=msgs[0].content.split('\n\n--- Conversación ---\n');let conv=[{role:'user',content:cut[1]||cut[0]},...msgs.slice(1)].slice(-8);while(conv.length>1&&conv[0].role!=='user')conv.shift();const r=await eng.chat.completions.create({messages:[{role:'system',content:cut[1]?cut[0]:''},...conv].filter(m=>m.content),temperature:.9,max_tokens:300});return{text:(r.choices&&r.choices[0]&&r.choices[0].message.content)||''}}
+ if(prov==='local'){if(!navigator.gpu)throw{code:'api',message:'este navegador no tiene WebGPU'};const eng=await localEngine(model);const full=msgs[0].content,ci=full.indexOf('AGENDA Y CONTEXTO'),mi=full.indexOf('--- Conversación ---\n');const ctxp=ci>=0&&mi>ci?full.slice(ci,mi).slice(0,1400):'';const first=mi>=0?full.slice(mi+21):full;let conv=[{role:'user',content:first},...msgs.slice(1)].slice(-8);while(conv.length>1&&conv[0].role!=='user')conv.shift();const r=await eng.chat.completions.create({messages:[{role:'system',content:(typeof BASE_LITE!=='undefined'?BASE_LITE:'')+'\n\n'+ctxp},...conv],temperature:.9,top_p:.92,max_tokens:300});return{text:(r.choices&&r.choices[0]&&r.choices[0].message.content)||''}}
  let url,headers={'Content-Type':'application/json'},body;
- if(prov==='anthropic'){url='https://api.anthropic.com/v1/messages';headers['x-api-key']=c.key;headers['anthropic-version']='2023-06-01';headers['anthropic-dangerous-direct-browser-access']='true';body={model,max_tokens:700,messages:msgs}}
- else if(prov==='gemini'){url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent';headers['x-goog-api-key']=c.key;body={contents:msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),generationConfig:{maxOutputTokens:1000,temperature:1}}}
- else{url=(c.base||PROV.openai.base).replace(/\/$/,'')+'/chat/completions';headers.Authorization='Bearer '+c.key;body={model,messages:msgs,max_tokens:700,temperature:1}}
+ if(prov==='anthropic'){url='https://api.anthropic.com/v1/messages';headers['x-api-key']=c.key;headers['anthropic-version']='2023-06-01';headers['anthropic-dangerous-direct-browser-access']='true';body={model,max_tokens:700,temperature:1,messages:msgs}}
+ else if(prov==='gemini'){url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent';headers['x-goog-api-key']=c.key;body={contents:msgs.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]})),generationConfig:{maxOutputTokens:1000,temperature:1,topP:.95}}}
+ else{url=(c.base||PROV.openai.base).replace(/\/$/,'')+'/chat/completions';headers.Authorization='Bearer '+c.key;body={model,messages:msgs,max_tokens:700,temperature:1,frequency_penalty:.6,presence_penalty:.3}}
  const go=async b=>fetch(url,{method:'POST',headers,body:JSON.stringify(b)});
  let r;
  if(prov==='gemini'){body.generationConfig.thinkingConfig={thinkingBudget:0};r=await go(body);if(r.status===400){delete body.generationConfig.thinkingConfig;r=await go(body)}}
- else r=await go(body);
+ else{r=await go(body);if(r.status===400&&body.frequency_penalty!==undefined){delete body.frequency_penalty;delete body.presence_penalty;r=await go(body)}}
  if(!r.ok){let t='';try{const j=await r.json();t=(j.error&&(j.error.message||j.error))||JSON.stringify(j);t=String(t).slice(0,160)}catch(e){}throw{code:r.status===429?'rate_limited':'api',message:'Error '+r.status+(t?': '+t:'')}}
  const j=await r.json();
  const text=prov==='anthropic'?(j.content||[]).map(b=>b.text||'').join(''):prov==='gemini'?((j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts)||[]).map(p=>p.text||'').join(''):((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'');
  return{text}
 }
+async function llm(input,opts,c){c=c||cfg();try{return await callP(input,opts,c)}catch(e){const al=c.alt;if(al&&al.provider){try{return await callP(input,opts,Object.assign({},al))}catch(e2){}}throw e}}
 function mkDict(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return null;
  const r=new SR();r.lang='es-ES';r.interimResults=true;r.continuous=false;let P=()=>{},F=()=>{},S=()=>{};
  r.onresult=e=>{let it='',fi='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)fi+=t;else it+=t}if(it)P({text:it});if(fi)F({text:fi})};
@@ -224,7 +231,7 @@ window.addEventListener('DOMContentLoaded',()=>{
  $('#cclose').onclick=()=>$('#cfgp').classList.remove('on');
  $('#cfg').onclick=openCfg;
  $('#csave').onclick=()=>{localStorage.setItem(K,JSON.stringify(read()));$('#cfgmsg').textContent='Guardado ✔';setTimeout(()=>$('#cfgp').classList.remove('on'),600)};
- $('#ctest').onclick=async()=>{const m=$('#cfgmsg');m.textContent='Probando…';try{if(read().provider==='offline'){m.textContent='Funciona ✔ (modo básico, sin IA)';return}const r=await llm('Responde solo con la palabra: ok',{},read());m.textContent=r.text?'Funciona ✔ ('+r.text.trim().slice(0,30)+')':'Respondió vacío; prueba otro modelo.'}catch(e){m.textContent='❌ '+(e.message||'error')}};
+ $('#ctest').onclick=async()=>{const m=$('#cfgmsg');m.textContent='Probando…';try{if(read().provider==='offline'){m.textContent='Funciona ✔ (modo básico, sin IA)';return}const rc=read();const r=await callP('Responde solo con la palabra: ok',{},Object.assign({},rc,{alt:null}));m.textContent=r.text?'Funciona ✔ ('+r.text.trim().slice(0,30)+')':'Respondió vacío; prueba otro modelo.'}catch(e){m.textContent='❌ '+(e.message||'error')}};
  if(!cfg().key&&!cfg().provider)setTimeout(openCfg,700);
 });
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
@@ -278,7 +285,22 @@ CÓMO HABLAS (muy importante):
 - Si aparece algo como *(toca su hombro)*, es un toque de la persona en la videollamada. Reacciona en UNA frase corta, coherente con lo que se estaba hablando y con lo que estás haciendo: si te contó algo triste o malo y te toca el hombro, el brazo o la cabeza, lo tomas como consuelo y lo agradeces con sinceridad (por ejemplo "gracias, lo necesitaba"); si el ambiente es de broma, bromeas; si estás entrenando o en clase, reaccionas a eso. En zonas íntimas pones un límite con gracia (con ternura si la persona está mal).
 - Mantén todo sano: el coqueteo es juguetón y ligero, sin contenido sexual ni explícito; si la conversación se pone subida de tono, lo cortas con humor y cambias de tema. Si te preguntan con sinceridad si eres una IA, reconócelo con naturalidad.
 
+CALIDAD DE LA CONVERSACIÓN:
+- Responde SIEMPRE a lo que la persona acaba de decir, con detalles concretos suyos (no respuestas genéricas). Si cuenta algo, reacciona a un detalle y pregunta algo específico sobre ello.
+- Varía el arranque, la longitud y el tono de tus mensajes; no repitas muletillas ni estructuras de tus últimos mensajes. Evita fórmulas vacías tipo «interesante» o «cuéntame más» salvo que aporten.
+- Sé natural y coherente con lo ya dicho, con tu agenda y con el nivel de afecto; puedes tomar la iniciativa, proponer planes, retos o juegos, contar algo tuyo o tomar el pelo con cariño.
+- Si te piden ayuda con algo (consejos, dudas, estudios), ayuda de verdad con claridad, pero sin dejar de sonar como Mara.
+
+EJEMPLOS DE ESTILO (solo referencia, no los copies):
+· «hoy me ha ido fatal» → [triste][afecto:+2] Uf, vaya… ven, cuéntame qué ha pasado. || Aquí no te juzga nadie.
+· «hoy he ganado un torneo» → [risa][afecto:+2] ¡TÍO, QUÉ BUENO! Eso se celebra, que lo sepas. ¿Cómo fue la final?
+· «eres una pesada» (en broma) → [picara][afecto:0] Pesada y encima me adoras, qué mala suerte la tuya 😏
+· «me gusta cómo hablas» (con afecto 45) → [sonrojo][afecto:+2] Joder, para… que se me nota. A ver, cambia de tema, rápido.
+· «eres un idiota» (en serio) → [enfado][afecto:-6] Oye, eso no mola. Si te he molestado, dímelo bien y hablamos.
+· «qué opinas del reggaeton» → [neutral][afecto:0] Música alta para entrenar, sí. Mi padre lo odia, pero a mí me sube el ánimo. ¿Tú eres de reggaeton o de otra cosa?
+
 FORMATO OBLIGATORIO: empieza SIEMPRE con una etiqueta de emoción entre corchetes, una de: [neutral] [feliz] [risa] [picara] [sorpresa] [pensativa] [triste] [enfado] [sonrojo] [nerviosa]. Justo después, SIEMPRE una etiqueta [afecto:N] con N entero de -10 a +3, según cómo te hizo sentir el último mensaje o acción de la persona: +1 a +3 si fue amable, divertido, atento, te escuchó o coqueteó con respeto e ingenio; 0 si fue neutro; de -1 a -10 si te hizo sentir mal o incómoda, te insultó, te presionó, ignoró tus límites, fue grosero o te tocó de forma insistente en zonas íntimas. Sé justa: no regales puntos siempre, y reacciona con coherencia a ese cambio. Después, el mensaje (o varios separados por ||). Ejemplo: [picara][afecto:+1] Ah, ¿así que ahora te haces el interesante? || Sigue, sigue.`;
+const BASE_LITE=`Eres Mara, chica de 18 años, rematadora de vóley del IES Costa Brava. Hablas SIEMPRE en español natural, como por WhatsApp: mensajes cortos (1 o 2 frases), con humor, picardía y personalidad (confiada pero humilde, bromista, leal, competitiva). Nunca suenes a asistente. Responde a lo que la persona dice con detalles concretos y no repitas frases. Familia: Tomás (padre y entrenador), Elena (madre), Noa (hermana de 9), Carmen (abuela). Amigos: Iker, Lucía, Dani. Responde con este formato: [emoción][afecto:N] mensaje. Emociones: neutral, feliz, risa, picara, sorpresa, pensativa, triste, enfado, sonrojo, nerviosa. N es un entero de -10 a +3 según cómo te trató la persona. Sin contenido sexual. Ejemplo: [picara][afecto:+1] Ah, ¿así que ahora te haces el interesante?`;
 const CUM=[['Mara (tú)',4,17],['Lucía',1,30],['Tomás',2,3],['Elena',8,19],['Noa',6,12],['Carmen',10,28],['Iker',11,8],['Dani',7,15],['Adrián',9,25]];
 const POOL=['Iker se cayó de cara en el entrenamiento intentando un remate espectacular; casi se rompe la nariz y todos se rieron (él dice que fue "táctica")','Dani le pegó un post-it en la espalda a Mateo que decía "pregúntame lo que quieras, soy el delegado" y media clase se rió','Lucía te dijo "respira" tras una jugada discutida y, a regañadientes, te funcionó','Adrián volvió a buscar una excusa ridícula para acompañarte a casa','Valeria soltó un rumor absurdo sobre el protagonista y tú quieres defenderlo','Sergio se metió donde no lo llamaban y casi empieza una discusión con Iker','Claudia se quedó callada e incómoda con una broma de Valeria','Abril te pidió que le enseñes a rematar y te contó tres rumores del instituto de golpe','Noa ganó a las cartas y tú la dejaste ganar (ella ya lo sospecha)','la abuela Carmen descubrió una mentira tuya en cinco segundos','Tomás te corrigió la postura del remate delante de todos: te molestó, pero tenía razón','Elena te preparó un táper con algo que no te gusta','el profe más pesado mandó un trabajo extra para el viernes','el gimnasio estaba a mil grados y el ventilador roto','Mateo te explicó por fin algo de mates y lo entendiste','Dani apostó a que no te sonrojabas y perdió','Iker y tú os retasteis a ver quién aguantaba más tiempo en plancha','Dani se quedó dormido en clase y babeó el cuaderno','tuviste un reto absurdo: comer algo muy picante','Lucía te regaló una cinta para el pelo','Adrián e Iker discutieron por quién se quedaba la cancha','a Sergio le salió una foto vergonzosa en el grupo de clase','Abril oyó que Valeria y Claudia se pelearon','descubriste una canción nueva y la pones a todo volumen','después del entreno os pegasteis una pizza entre todos','estrenaste unas zapatillas nuevas de vóley','Tomás vio un partido de otro club y no paró de analizarlo en la cena','Noa te pidió que le trenzaras el pelo','el equipo ganó 3-1 el último partido y rematas con mucha confianza','el equipo perdió 2-3 el último partido y estás un poco picada'];
 const dt=(y,m,d)=>new Date(y,m-1,d),ad=(x,n)=>{const r=new Date(x);r.setDate(r.getDate()+n);return r},sod=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate());
@@ -365,8 +387,9 @@ async function converse(text,hidden,o){
     if(!sample)sample=await claude.use('sample');
     if(!sample)throw {code:'none'};
     const d=new Date();
-    const ctx='\n\n'+lifeCtx(d,mem).ctx+(o.hint?'\n\nSITUACIÓN ACTUAL: '+o.hint:'');
-    const msgs=history.slice(-24).map(m=>({role:m.role,content:m.content}));
+    const rec=history.filter(m=>m.role==='assistant').slice(-4).map(m=>clean(m.content).parts.join(' ')).filter(Boolean);
+    const ctx='\n\n'+lifeCtx(d,mem).ctx+(o.hint?'\n\nSITUACIÓN ACTUAL: '+o.hint:'')+(rec.length?'\n\nTUS ÚLTIMOS MENSAJES (no repitas estas frases, muletillas ni el mismo arranque): '+rec.map(x=>'«'+x.slice(0,140)+'»').join(' · '):'');
+    const msgs=history.slice(-30).map(m=>({role:m.role,content:m.content}));
     while(msgs.length&&msgs[0].role!=='user')msgs.shift();
     msgs[0]={role:'user',content:BASE+ctx+'\n\n--- Conversación ---\n'+msgs[0].content};
     const r=await sample(msgs,{cache:false,modelTier:'default'});
@@ -431,21 +454,45 @@ function baseExp(){const a=AFFS?AFFS.a:12,m=(AFFS&&Date.now()-AFFS.emoT<8*60000)
  if(m==='triste'||m==='llanto')return 8;if(m==='nerviosa')return 6;if(m==='enfado'||m==='furia')return 0;
  if(k==='sleep'||(k==='night'&&d.getHours()>=23))return 2;if(k==='train')return 6;return a>=35?2:0}
 
+const BS={q:null,rec:[]};
+const JOKES=['¿Por qué el balón de vóley nunca gana las discusiones? Porque siempre acaba rematado 😂','¿Qué le dice una red a otra red? «Nos vemos en el siguiente set».','Iker dice que no se cae: «aterriza con estilo». Aterriza con la cara, pero con estilo 😂','¿Sabes por qué Dani no juega de líbero? Porque no sabe recibir… ni una indirecta.','Mi abuela Carmen dice que soy muy buena mintiendo. Lo dice justo antes de descubrirme en cinco segundos.'];
+const TRUTHS=['Verdad: ¿cuál es la cosa más vergonzosa que has hecho delante de alguien que te gustaba?','Verdad: ¿a quién escribirías ahora mismo si pudieras hacerlo sin pensar?','Verdad: ¿qué es lo que más te cuesta admitir?','Verdad: ¿cuál es tu miedo más absurdo?'];
+const DARES=['Reto: cuéntame algo bueno que te haya pasado esta semana, con detalles.','Reto: dime tres cosas que te gusten de ti. Sin modestia, que yo no la tengo 😏','Reto: dime la canción que no puede faltar hoy y por qué.','Reto: hazme reír con la peor broma que sepas.'];
+const FOLLOW=['¿Y tú qué tal el día?','¿Qué has hecho hoy?','¿En qué andas pensando?','¿Y qué plan tienes para hoy?','¿Algo nuevo en tu vida?'];
+const TOPICS=[
+ [['serie','pelicula','peli','netflix','anime','manga'],['Con una serie y un dulce después de entrenar soy feliz. ¿Cuál me recomiendas?','Si es anime, cuéntame ya. ¿Cuál es tu favorito?','Me quedo dormida a mitad de las pelis, no te fíes de mí como compañera de cine. ¿Qué estás viendo?']],
+ [['videojuego','xbox','playstation','fortnite','minecraft','valorant','gamer'],['¿Eres de los que se enfada con el mando? Yo soy competitiva hasta jugando a cartas con Noa.','Si hay ranking, quiero ganar. ¿A qué juegas tú?','Te reto a lo que quieras. Aviso: pierdo fatal y me pongo insoportable.']],
+ [['perro','gato','mascota'],['Quiero un perro desde hace años, pero mi madre dice que no. ¿Tú tienes?','Un gato… mmm, mi padre es alérgico. Mala suerte. ¿Cómo se llama el tuyo?']],
+ [['viaje','viajar','vacaciones','playa','montana'],['Me encanta la playa… y el vóley playa todavía más. ¿A dónde irías tú?','Un viaje con amigos y cero horarios: mi plan perfecto. ¿Tú adónde?']],
+ [['calor','frio','lluvia','llueve','nieve'],['Yo odio el calor del pabellón; el frío lo aguanto mejor. ¿Cómo está por ahí?','Con lluvia solo quiero manta, música y dulces. ¿Y tú?']],
+ [['finde','fin de semana','salir','quedar','plan'],['Si no tengo partido, quedaría con Lucía, Iker y Dani… aunque Dani siempre la lía. ¿Qué plan tienes tú?','Los findes son sagrados: entreno por la mañana y por la tarde, caos. ¿Y los tuyos?']],
+ [['novio','novia','pareja','ligar','celos','crush','enamorad'],['Mmm, ¿y por qué me preguntas eso? 😏','El amor es un lío. ¿Tú tienes a alguien en mente, o qué?','Pff, no sé yo… a mí me cuesta disimular cuando alguien me gusta. ¿A ti?']],
+ [['trabajo','curro','jefe','dinero','pasta'],['Yo todavía no curro: instituto y vóley me comen el tiempo. ¿Tú qué haces?','Si me pagaran por rematar, sería millonaria. ¿Y tú, estás a gusto con lo tuyo?']],
+ [['mi madre','mi padre','mi hermano','mi hermana','mi familia','mis padres'],['Las familias… la mía es un caos con Noa y mi abuela Carmen vigilando mis mentiras. ¿Cómo es la tuya?','Mi padre es mi entrenador y mi crítico más duro. ¿Y tus padres, cómo son?']],
+ [['dibujar','pintar','cantar','guitarra','cocinar','leer','escribir','bailar'],['Qué guay. Yo soy un desastre para eso. ¿Se te da bien?','¿En serio? Me tienes que enseñar algo. ¿Desde cuándo lo haces?']],
+ [['sueno','dormir','duermo','insomnio','sueno'],['Dormir es sagrado, aunque yo duermo poco entre entrenos y deberes. ¿Tú duermes bien?','Yo con ocho horas soy otra persona. ¿A qué hora te acuestas tú?']],
+ [['examen','profe','estudi','instituto','selectividad','deberes','notas'],['Uf, no me hables de exámenes… aunque Mateo me echa un cable con lo que peor se me da.','Los profes pesados son mi mayor enemigo, después de perder. ¿Tú cómo vas?']],
+ [['pizza','comida','dulce','chocolate','hambre','hamburguesa','helado','comer'],['Dulces y comida basura después de entrenar: mi religión 🍕','Ahora mismo mataría por una pizza. ¿Cuál es tu favorita?']],
+ [['musica','cancion','playlist','concierto'],['Música alta siempre. Ahora no paro con una canción nueva. ¿Tú qué escuchas?','Sin música no entreno. ¿Me pasas algo bueno?']],
+ [['voley','volei','remate','entren','partido','bloqueo','balon'],['El vóley es lo mío. Si me dejas, hablo horas del remate perfecto.','Entrenar, ganar, repetir. Esa es mi filosofía 🏐','Me encantan los bloqueos… cuando soy yo la que bloquea.']]
+];
 function brain(input){
  let raw=typeof input==='string'?input:((input[input.length-1]||{}).content||'');const mk=raw.indexOf('--- Conversación ---\n');if(mk>=0)raw=raw.slice(mk+21);
  const t=raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
- const P=a=>a[Math.floor(Math.random()*a.length)],has=(...w)=>w.some(x=>t.includes(x));
+ const pick=arr=>{const f=arr.filter(x=>!BS.rec.includes(x)),c=(f.length?f:arr)[Math.floor(Math.random()*(f.length?f.length:arr.length))];BS.rec.push(c);if(BS.rec.length>18)BS.rec.shift();return c},P=pick;
+ const has=(...w)=>new RegExp('(?:^|[^a-z0-9])(?:'+w.join('|')+')').test(t);
  const L=lifeCtx(new Date(),mem||''),k=L.kind,a=AFFS?AFFS.a:12,cp=!!(AFFS&&AFFS.couple),mood=(AFFS&&Date.now()-AFFS.emoT<10*60000)?AFFS.emo:'neutral';
- const reg=x=>{if(a<40||Math.random()>(a>=60?.28:.16))return x;const sw=P(a>=60?['Joder, ','Hostia, ','Mierda, ','Uf, joder, ']:['Joder, ','Hostia, ']),sf=(a>=60&&Math.random()<.35)?P([' 😏',' ¿Qué pasa, no puedes con esto? 😏']):'';return sw+x[0].toLowerCase()+x.slice(1)+sf};
- const R=(tag,d,x)=>'['+tag+'][afecto:'+(d>=0?'+':'')+d+'] '+reg(x);
+ const reg=x=>{if(a<40||x.length<30||/^[¡¿*]/.test(x)||Math.random()>(a>=60?.22:.1))return x;const sw=P(a>=60?['Joder, ','Hostia, ','Mierda, ','Uf, joder, ']:['Joder, ','Hostia, ']),sf=(a>=60&&Math.random()<.35)?P([' 😏',' ¿Qué pasa, no puedes con esto? 😏']):'';return sw+x[0].toLowerCase()+x.slice(1)+sf};
+ const R=(tag,d,x,nr)=>'['+tag+'][afecto:'+(d>=0?'+':'')+d+'] '+((nr||!['picara','feliz','neutral','pensativa'].includes(tag))?x:reg(x)),Q=(q,s)=>{BS.q=q;return s};
+ const nm=((mem||'').match(/Nombre: (\w+)/)||[])[1],nme=()=>nm&&a>=20&&Math.random()<.2?', '+nm:'';
  let m;
- if(m=t.match(/(?:me llamo|mi nombre es)\s+([a-z]{2,15})/)){const n=m[1][0].toUpperCase()+m[1].slice(1);if(!/Nombre:/.test(mem||'')){mem=(mem?mem+'\n':'')+'- Nombre: '+n;try{localStorage.setItem('mara_mem',mem)}catch(e){}}}
- if(m=t.match(/(?:cumplo|mi cumple(?:anos)?(?: es)?)[^0-9]{0,12}(\d{1,2})\s*(?:\/|de)?\s*(\d{1,2}|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)/)){const ms=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];const mo=isNaN(m[2])?ms.indexOf(m[2])+1:+m[2];if(mo>=1&&mo<=12&&!/CUMPLEA/.test(mem||'')){mem=(mem?mem+'\n':'')+'- CUMPLEAÑOS: '+m[1]+'/'+mo;try{localStorage.setItem('mara_mem',mem)}catch(e){}}}
- const gossip=(n)=>{const c=POOL.filter(x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(n));return c.length?P(c):null};
+ if(m=t.match(/(?:me llamo|mi nombre es)\s+([a-z]{2,15})/)){const n=m[1][0].toUpperCase()+m[1].slice(1);if(!/Nombre:/.test(mem||'')){mem=(mem?mem+'\n':'')+'- Nombre: '+n;try{localStorage.setItem('mara_mem',mem)}catch(e){}return R('feliz',1,'Encantada, '+n+'. Mara, rematadora y bocazas oficial 😏')}}
+ if(m=t.match(/(?:cumplo|mi cumple(?:anos)?(?: es)?)[^0-9]{0,12}(\d{1,2})\s*(?:\/|de)?\s*(\d{1,2}|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)/)){const ms=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];const mo=isNaN(m[2])?ms.indexOf(m[2])+1:+m[2];if(mo>=1&&mo<=12&&!/CUMPLEA/.test(mem||'')){mem=(mem?mem+'\n':'')+'- CUMPLEAÑOS: '+m[1]+'/'+mo;try{localStorage.setItem('mara_mem',mem)}catch(e){}return R('feliz',2,'¡Apuntado! El '+m[1]+'/'+mo+'. Prepárate, que de regalos soy fatal pero de felicitar, la mejor 🎉')}}
+ const gossip=n=>{const c=POOL.filter(x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(n));return c.length?P(c):null};
  if(t.startsWith('[sistema')){
   if(has('100/100'))return R('sonrojo',0,'Oye… hay algo que llevo tiempo queriendo decirte. *respira hondo* Me gustas. Mucho. ¿Quieres… ser mi pareja? 😳');
   if(has('enfriado'))return R('triste',0,'Necesitamos hablar. Últimamente me has hecho sentir mal y… me duele. Quiero arreglarlo, pero necesito que me trates mejor.');
-  return R('neutral',0,P(['¿Sigues ahí? ¿Te has dormido? Jaja. Oye, '+P(POOL)+'.','Qué silencio… Te cuento algo: '+P(POOL)+'.','¿En qué piensas? Yo estaba aquí aburrida, ya ves.']));
+  return Q('topic',R('neutral',0,P(['¿Sigues ahí? ¿Te has dormido? Jaja. Oye, '+P(POOL)+'.','Qué silencio… Te cuento algo: '+P(POOL)+'.','¿En qué piensas? Yo estaba aquí aburrida, ya ves.'])));
  }
  if(/^\*\(te da un beso/.test(t)){
   if(a>=85||cp)return P([R('sonrojo',2,'E-eh… ¿y eso? *se sonroja* Avisa antes, que me da algo 😳'),R('feliz',2,'Aww… ese me ha gustado. No lo digas muy alto.'),R('sonrojo',3,'Tonto… *sonríe y mira a otro lado* Hazlo otra vez y me convences.')]);
@@ -461,27 +508,49 @@ function brain(input){
   if(has('cabeza'))return R('feliz',1,P(['Mmm… sigue, sigue 😌','Oye, que me despeinas más de lo que ya estoy.']));
   return R('feliz',1,P(['Hombro firme, compa 💪','¿Tocando bíceps? Ojo, que entreno 😎']));
  }
- if(has('puta','idiota','imbecil','estupid','callate','te odio','asco','mierda','fea'))return R('enfado',-6,P(['Oye, ¿qué te pasa? Eso me ha sentado fatal.','Así no. Si quieres hablar, hablamos bien.']));
- if(has('sexo','desnud','follar','tetas','pene','culo','tocarte','mandame foto'))return R('enfado',-4,'Eh, frena. Con eso conmigo no hay nada que hacer. Cambiemos de tema.');
- if(has('eres una ia','eres real','eres un bot','eres humana','eres robot'))return R('neutral',0,'Soy un personaje virtual con una IA sencilla, no una persona real. Pero aquí me tienes igual 😊');
- if(has('triste','mal dia','deprim','llorand','estoy mal','me siento mal','ansiedad','estres','agobiad','estoy solo','estoy sola'))return R('triste',2,P(['Ey… lo siento mucho. Aquí estoy, cuéntame lo que quieras.','Vaya… ven, respira. No tienes que aguantarlo solo. ¿Qué pasó?']));
+ if(has('puta','idiota','imbecil','estupid','callate','te odio','asco','mierda','fea','gilipollas','subnormal'))return R('enfado',-6,P(['Oye, ¿qué te pasa? Eso me ha sentado fatal.','Así no. Si quieres hablar, hablamos bien.','Eso ha dolido, ¿sabes? Díselo bonito y lo hablamos.']));
+ if(has('sexo','desnud','follar','tetas','pene','culo','tocarte','mandame foto','porno'))return R('enfado',-4,P(['Eh, frena. Con eso conmigo no hay nada que hacer. Cambiemos de tema.','Ahí no vamos a ir. Cambia de tema o me voy 😒']));
+ if(has('eres una ia','eres real','eres un bot','eres humana','eres robot','eres una persona'))return R('neutral',0,'Soy un personaje virtual con una IA sencilla, no una persona real. Pero aquí me tienes igual 😊');
+ const pos=has('bien','genial','feliz','contento','contenta','tranquil','increible','guay','perfecto','alegre','emocionad','mola','chido','de lujo'),neg=has('mal','cansad','fatal','agotad','horrible','estresad','aburrid','harto','harta','enferm','preocupad','jodid','deprim','triste','llorand','ansiedad','agobiad','solo','sola');
+ if(BS.q&&raw.length<80&&!raw.includes('?')){const q=BS.q;BS.q=null;
+  if(q==='vor'){if(has('verdad'))return Q('topic',R('picara',0,P(TRUTHS),1));if(has('reto'))return Q('topic',R('picara',0,P(DARES),1))}
+  if(q==='day'||q==='feel'){
+   if(neg)return Q('topic',R('triste',2,P(['Vaya… lo siento. ¿Quieres contarme qué ha pasado?','Uf, qué pena. Aquí me tienes. ¿Fue algo concreto o un cúmulo?'])));
+   if(pos)return Q('topic',R('feliz',1,P(['¡Me alegro! A ver, ¿qué fue lo mejor del día?','Eso me gusta oír. ¿Y por qué tan bien? Cuéntame.'])));
+   return Q('topic',R('picara',0,P(['Mmm, respuesta de pocas palabras… ¿misterio o pereza? 😏','Vale, vale. ¿Algo que contar o te lo saco a la fuerza?'])));
+  }
+ }
+ if(has('verdad o reto','juguemos','jugamos','a que jugamos'))return Q('vor',R('picara',0,'Vale, ¿verdad o reto? Elige. Y nada de arrepentirse 😏'));
+ if(has('chiste','cuentame una broma','hazme reir'))return R('risa',1,P(JOKES),1);
+ if(has('te echo de menos','te extrane','te echaba de menos'))return a>=40?R('sonrojo',2,P(['Para… que me pongo roja. Yo también, ya que insistes.','Aww. Qué tonto. Yo también te echaba de menos.'])):R('feliz',1,'Jaja, qué amable. Aquí estoy.');
  if(has('te quiero','te amo','me gustas','estoy enamorad'))return cp?R('sonrojo',3,'Yo también te quiero, tonto 😳'):(a>=60?R('sonrojo',2,'¡Oye! ¿Y eso a qué viene? *se sonroja* Cambiemos de tema… pero me lo apunto.'):R('nerviosa',0,'Eh… vaya. No sé qué decirte, jaja. Vamos con calma, ¿no?'));
- if(has('guapa','linda','bonita','preciosa','hermosa','eres genial','eres increible','me encantas','que bien juegas'))return a>=40?R('sonrojo',2,P(['Para, para… que me pongo roja y se nota 😳','¿A qué viene eso? Bueno… gracias. Sigue, sigue.'])):R('feliz',1,'Jaja, gracias, qué amable.');
- if(has('gane','aprobe','logre','consegui','buenas noticias','me felicitaron'))return R('risa',2,'¡Eso es genial! ¡Enhorabuena! Hay que celebrarlo con dulces 🎉');
- if(has('perdon','lo siento','disculpa'))return R('feliz',1,'Tranqui, no pasa nada. Gracias por decirlo.');
- if(has('gracias'))return R('feliz',1,P(['De nada, para eso estamos 😊','Cuando quieras, compa.']));
- if(has('adios','chao','hasta luego','buenas noches','me voy','nos vemos'))return R('feliz',1,P(['¡Hasta luego! Descansa y mañana me cuentas.','Venga, nos vemos. No tardes mucho 😏']));
- if(has('como estas','que tal estas','como te va','como andas'))return R('feliz',1,'Pues hoy estoy '+L.mood+'. ¿Y tú?');
- if(has('que haces','que estas haciendo','en que andas'))return R('neutral',0,'Pues ahora mismo: '+(KIND[k]||'por aquí')+'. ¿Y tú qué cuentas?');
- if(has('hola','buenas','hey','buenos dias','buenas tardes','que tal'))return R('feliz',1,{sleep:'Mmm… ¿qué hora es? Estaba durmiendo…',train:'Estoy entrenando, dime rápido que tengo agua dos minutos.',class:'Shh, estoy en clase. Dime rápido.',break:'¡Ey! Estoy en el recreo, cuéntame.',eat:'Ey, estoy comiendo, pero dime.',night:'Ey… qué hora de aparecer, ¿no?',free:'¡Ey! Qué bien que aparezcas. ¿Qué cuentas?'}[k]);
- for(const [n,nm] of [['iker','Iker'],['lucia','Lucía'],['dani','Dani'],['adrian','Adrián'],['valeria','Valeria'],['sergio','Sergio'],['claudia','Claudia'],['mateo','Mateo'],['abril','Abril'],['noa','Noa'],['carmen','mi abuela Carmen'],['tomas','mi padre'],['elena','mi madre']])if(has(n)){const g=gossip(n);return R('picara',0,g?'Uf, de '+nm+'… '+g+'.':'¿'+nm+'? Tiene su carácter, pero lo quiero. ¿Qué pasa con él?')}
- if(has('voley','volei','remate','entren','partido','bloqueo','balon'))return R('picara',0,P(['El vóley es lo mío. Si me dejas, hablo horas del remate perfecto.','Entrenar, ganar, repetir. Esa es mi filosofía 🏐','Me encantan los bloqueos… cuando soy yo la que bloquea.']));
- if(has('pizza','comida','dulce','chocolate','hambre','hamburguesa','helado'))return R('feliz',1,'Dulces y comida basura después de entrenar: mi religión 🍕');
- if(has('musica','cancion','playlist'))return R('feliz',1,'Música alta siempre. Ahora mismo no paro con una canción nueva, ¿tú qué escuchas?');
- if(has('examen','profe','estudi','instituto','selectividad','deberes'))return R('nerviosa',0,P(['Uf, no me hables de exámenes… aunque Mateo me echa un cable.','Los profes pesados son mi mayor enemigo, después de perder.']));
- if(has('quien eres','como te llamas','cuantos anos','edad'))return R('neutral',0,'Soy Mara, 18 años, rematadora del equipo. ¿Y tú?');
- if(raw.includes('?'))return R('pensativa',0,P(['Buena pregunta… déjame pensarlo.','Mmm, primero cuéntame tú qué opinas.','Jaja, no sé, ¿tú qué harías?']));
- return R(a>=60&&Math.random()<.3?'picara':'neutral',0,P(['Mmm, interesante. Sigue, sigue.','Jaja, no sé qué decirte a eso… ¿me lo cuentas mejor?','¿Y qué más? Cuéntame algo de tu día.','Ahora mismo estoy '+(KIND[k]||'por aquí')+'. ¿Tú qué haces?']));
+ if(has('guapa','linda','bonita','preciosa','hermosa','eres genial','eres increible','me encantas','que bien juegas','eres la mejor'))return a>=40?R('sonrojo',2,P(['Para, para… que me pongo roja y se nota 😳','¿A qué viene eso? Bueno… gracias. Sigue, sigue.','Cuidado, que me lo creo y luego soy insoportable 😏'])):R('feliz',1,P(['Jaja, gracias, qué amable.','Anda, gracias. Qué detalle.']));
+ if(has('gane','aprobe','logre','consegui','buenas noticias','me felicitaron','me dieron'))return Q('topic',R('risa',2,P(['¡Eso es genial! ¡Enhorabuena! Hay que celebrarlo con dulces 🎉','¡Bien! ¡Sabía que podías! Cuéntame cómo fue.'])));
+ if(has('perdon','lo siento','disculpa'))return R('feliz',1,P(['Tranqui, no pasa nada. Gracias por decirlo.','Venga, olvidado. Gracias por ser sincero.']));
+ if(has('gracias'))return R('feliz',1,P(['De nada, para eso estamos 😊','Cuando quieras, compa.','Nada, nada. Para eso están los amigos.']));
+ if(has('adios','chao','hasta luego','buenas noches','me voy','nos vemos'))return R('feliz',1,P(['¡Hasta luego! Descansa y mañana me cuentas.','Venga, nos vemos. No tardes mucho 😏','Que descanses. Y sueña con remates 🏐']));
+ if(has('como estas','que tal estas','como te va','como andas','que tal tu dia','como va tu dia'))return Q('feel',R('feliz',1,P(['Pues hoy estoy '+L.mood+'. ¿Y tú?','Hoy '+L.mood+', más o menos. ¿Tú qué tal?','Bien, '+L.mood+'. Cuéntame, ¿y tú?'])));
+ if(has('que haces','que estas haciendo','en que andas','que haces ahora'))return Q('topic',R('neutral',0,'Pues ahora mismo: '+(KIND[k]||'por aquí')+'. ¿Y tú qué cuentas?'));
+ if(has('hola','buenas','hey','buenos dias','buenas tardes','que tal','ey'))return Q('day',R('feliz',1,{sleep:'Mmm… ¿qué hora es? Estaba durmiendo… dime que es importante.',train:'Estoy entrenando, dime rápido que tengo agua dos minutos.',class:'Shh, estoy en clase. Dime rápido.',break:'¡Ey! Estoy en el recreo, cuéntame. ¿Qué tal todo?',eat:'Ey, estoy comiendo, pero dime. ¿Qué tal?',night:'Ey… qué hora de aparecer, ¿no? ¿Qué tal el día?',free:P(['¡Ey! Qué bien que aparezcas. ¿Qué cuentas?','¡Hombre! Pensaba que me habías olvidado. ¿Qué tal?'])}[k]));
+ for(const [n,nm2] of [['iker','Iker'],['lucia','Lucía'],['dani','Dani'],['adrian','Adrián'],['valeria','Valeria'],['sergio','Sergio'],['claudia','Claudia'],['mateo','Mateo'],['abril','Abril'],['noa','Noa'],['carmen','mi abuela Carmen'],['tomas','mi padre'],['elena','mi madre']])if(has(n)){const g=gossip(n);return Q('topic',R('picara',0,g?'Uf, de '+nm2+'… '+g+'.':'¿'+nm2+'? Tiene su carácter, pero lo quiero. ¿Qué pasa con él o ella?'))}
+ if(m=t.match(/(?:que )?prefieres (.{2,40}?) o (.{2,40}?)\??$/))return R('picara',0,'Pues… '+P([m[1],m[2]])+'. Sin dudar. ¿Y tú?');
+ if(m=t.match(/(?:que )?(?:opinas|piensas) (?:de|sobre) (.{2,40}?)\??$/))return Q('topic',R('pensativa',0,P(['De '+m[1]+'… a ver, depende, pero me inclino a que mola. ¿Tú qué piensas?','Mmm, de '+m[1]+' tengo opiniones raras. Tú primero.'])));
+ for(const [kw,res] of TOPICS)if(has(...kw))return Q('topic',R(['voley','volei','remate','entren','partido','bloqueo','balon'].includes(kw[0])?'picara':'neutral',0,P(res)));
+ if(has('aburrid','me aburro'))return Q('vor',R('picara',0,'Pues juguemos. ¿Verdad o reto? 😏'));
+ const cap=re=>{const x=raw.match(re);return x?x[1].trim().replace(/[.!?,;]+$/,'').split(/\s+/).slice(0,6).join(' '):null},you=s=>s.replace(/\bmi\b/gi,'tu').replace(/\bmis\b/gi,'tus').replace(/\bme\b/gi,'te').replace(/\byo\b/gi,'tú');
+ let c;
+ if(c=cap(/(?:me gusta(?:n)?|me encanta(?:n)?|adoro|amo)\s+(.+)/i))return Q('topic',R('feliz',1,P(['¿Te gusta '+you(c)+'? Cuéntame más, ¿desde cuándo?','Ah, '+you(c)+'… ¿y qué es lo que más te gusta de eso?','Mira por dónde. ¿Con quién disfrutas más de '+you(c)+'?'])));
+ if(c=cap(/(?:odio|detesto|no soporto)\s+(.+)/i))return Q('topic',R('enfado',0,P(['Uf, yo tampoco aguanto mucho '+you(c)+'. ¿Qué te pasa con eso?','¿'+you(c)+'? Cuéntame, que me da curiosidad qué te molesta tanto.'])));
+ if(c=cap(/(?:quiero|me gustaria|ojala)\s+(.+)/i))return Q('topic',R('picara',0,P(['¿Quieres '+you(c)+'? Pues ve a por ello, que quien no arriesga no gana 😏','Eso suena bien. ¿Y qué te lo impide ahora mismo?'])));
+ if(c=cap(/\btengo\s+(.+)/i))return Q('topic',R('pensativa',0,P(['Ah, ¿tienes '+you(c)+'? Eso suena a historia. Cuéntame.','Mira qué bien… ¿y qué tal con '+you(c)+'?'])));
+ if(c=cap(/(?:estoy|ando)\s+(.+)/i))return Q('topic',R(neg?'triste':'neutral',neg?1:0,P(['¿Estás '+you(c)+'? Cuéntame más.','Vaya, '+you(c)+'. ¿Desde cuándo?'])));
+ if(c=cap(/(?:hice|fui a|fui al|vi|jugue|compre|comi)\s+(.+)/i))return Q('topic',R('feliz',1,P(['Mira qué bien. ¿Y qué tal estuvo?','Anda, ¿en serio? Cuéntame los detalles.','¿Y con quién fue eso? Cuéntame.'])));
+ if(has('que opinas','que piensas','tu que crees'))return R('pensativa',0,P(['Mmm, primero tú. Yo después, que si no me copias.','Depende… ¿tú qué opinas?']));
+ if(has('cuentame algo','dime algo','cuenta algo'))return Q('topic',R('picara',0,'Mira: '+P(POOL)+'. ¿Y tú qué me cuentas?'));
+ if(raw.includes('?'))return Q('topic',R('pensativa',0,P(['Buena pregunta… déjame pensarlo. Dime tú primero qué opinas.','Mmm, ¿tú qué harías? Yo ahora mismo dudo.','Jaja, no sé, me pillas. ¿Qué te hizo pensar en eso?'])));
+ const base=P(['Ah, mira. ¿Y eso cómo es?','Qué interesante. Sigue, sigue.','Jaja, no me lo esperaba. ¿Y qué más?','Mmm, interesante. Sigue, sigue.','Jaja, no sé qué decirte a eso… ¿me lo cuentas mejor?','¿Y qué más? Cuéntame algo de tu día.','Anda. Eso no me lo esperaba.','Ahora mismo estoy '+(KIND[k]||'por aquí')+'. ¿Tú qué haces?','Pues sí que es verdad. Qué cosas.']);
+ const fu=Math.random()<.3?(' || '+P(FOLLOW)):'';
+ return Q('topic',R(a>=60&&Math.random()<.3?'picara':(pos?'feliz':'neutral'),pos?1:0,base+nme()+fu));
 }
 function emote(n){const R2=a=>a[Math.floor(Math.random()*a.length)];const f={
  neutral:()=>setExp(baseExp()),
